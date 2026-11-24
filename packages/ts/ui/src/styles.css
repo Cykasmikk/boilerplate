@@ -1,0 +1,36 @@
+/* Design tokens, mapped to Tailwind colours in apps/web/src/index.css.
+   System fonts only: nothing is fetched from a CDN, so the UI works air gapped.
+   Colour pairs meet WCAG 2.2 AA contrast in both themes. */
+:root {
+  --background: #f8fafc;
+  --surface: #ffffff;
+  --foreground: #0f172a;
+  --muted: #eef2f6;
+  --muted-foreground: #475569;
+  --border: #94a3b8;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --danger: #b91c1c;
+  --danger-foreground: #ffffff;
+  --success: #166534;
+  --warning: #f59e0b;
+  --warning-foreground: #78350f;
+  --ring: #1d4ed8;
+}
+
+.dark {
+  --background: #0b1120;
+  --surface: #111827;
+  --foreground: #e5e7eb;
+  --muted: #1f2937;
+  --muted-foreground: #a8b3c4;
+  --border: #4b5563;
+  --primary: #93c5fd;
+  --primary-foreground: #0b1120;
+  --danger: #fca5a5;
+  --danger-foreground: #0b1120;
+  --success: #86efac;
+  --warning: #fbbf24;
+  --warning-foreground: #fde68a;
+  --ring: #93c5fd;
+}

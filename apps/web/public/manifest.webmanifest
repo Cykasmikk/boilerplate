@@ -1,0 +1,10 @@
+{
+  "name": "Agentic",
+  "short_name": "Agentic",
+  "description": "Agentic application platform",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#1d4ed8",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

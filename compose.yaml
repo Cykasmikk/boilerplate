@@ -1,0 +1,119 @@
+# Local development and e2e stack.
+#   just dev  -> postgres + redis only (apps run on the host with hot reload)
+#   just up   -> everything in containers (profile "full")
+# Image names accept a registry prefix so the same file works from a private
+# mirror in air gapped environments: IMAGE_REGISTRY=registry.internal/mirror/
+name: agentic
+
+x-app-env: &app-env
+  ENVIRONMENT: ${COMPOSE_ENVIRONMENT:-dev}
+  LOG_FORMAT: json
+  DATABASE_URL: postgresql+asyncpg://agentic:agentic@postgres:5432/agentic
+  REDIS_URL: redis://redis:6379/0
+  PUBLIC_BASE_URL: http://localhost:${COMPOSE_WEB_PORT:-3000}
+  AUTH_MODE: ${AUTH_MODE:-dev}
+  SECRET_KEY: ${SECRET_KEY:-dev-only-change-me}
+  RUN_DEFAULT_MODE: queued
+  LLM_MODEL_DEFAULT: ${LLM_MODEL_DEFAULT:-}
+  LLM_MODEL_FAST: ${LLM_MODEL_FAST:-}
+  LLM_MODEL_REASONING: ${LLM_MODEL_REASONING:-}
+  LLM_MODEL_EMBEDDING: ${LLM_MODEL_EMBEDDING:-}
+  LLM_PRICING: ${LLM_PRICING:-{}}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+  AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+  AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+  HTTP_TOOL_EGRESS_ALLOWLIST: ${HTTP_TOOL_EGRESS_ALLOWLIST:-}
+  # The e2e suite drives many requests from one user in a few seconds.
+  RATE_LIMIT_USER_PER_MINUTE: 2400
+  RATE_LIMIT_RUNS_PER_MINUTE: 600
+
+x-python-build: &python-build
+  context: .
+  dockerfile: infra/docker/python.Dockerfile
+  args:
+    IMAGE_REGISTRY: ${IMAGE_REGISTRY:-}
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+
+services:
+  postgres:
+    image: ${IMAGE_REGISTRY:-}pgvector/pgvector:0.8.7-pg18
+    environment:
+      POSTGRES_USER: agentic
+      POSTGRES_PASSWORD: agentic
+      POSTGRES_DB: agentic
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
+    volumes: ["pgdata:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentic -d agentic"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: ${IMAGE_REGISTRY:-}redis:8.12-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
+    volumes: ["redisdata:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    profiles: [full]
+    build: { <<: *python-build, target: api }
+    image: agentic/api:local
+    command: ["python", "-m", "agentic_services.release"]
+    environment: *app-env
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    <<: *hardening
+
+  api:
+    profiles: [full]
+    build: { <<: *python-build, target: api }
+    image: agentic/api:local
+    environment: *app-env
+    ports: ["127.0.0.1:${COMPOSE_API_PORT:-8001}:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    <<: *hardening
+
+  worker:
+    profiles: [full]
+    build: { <<: *python-build, target: worker }
+    image: agentic/worker:local
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    <<: *hardening
+
+  web:
+    profiles: [full]
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        IMAGE_REGISTRY: ${IMAGE_REGISTRY:-}
+    image: agentic/web:local
+    environment:
+      API_UPSTREAM: http://api:8000
+    ports: ["127.0.0.1:${COMPOSE_WEB_PORT:-3000}:8080"]
+    depends_on:
+      api: { condition: service_healthy }
+    <<: *hardening
+    # nginx renders its config from a template at start, so that path must be writable.
+    tmpfs: ["/tmp", "/etc/nginx/conf.d:mode=1777"]
+
+volumes:
+  pgdata:
+  redisdata:

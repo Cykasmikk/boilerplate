@@ -1,0 +1,5 @@
+{"id": "annual-leave", "input": "How many days of annual leave do employees get?", "expected_contains": ["25 days"], "expected_tools": ["retrieve"]}
+{"id": "expense-deadline", "input": "What is the deadline for submitting expense reports?", "expected_contains": ["30 days"], "expected_tools": ["retrieve"]}
+{"id": "key-rotation", "input": "How often must API keys be rotated?", "expected_contains": ["90 days"], "expected_tools": ["retrieve"]}
+{"id": "remote-work", "input": "Which days are core collaboration days for remote work?", "expected_contains": ["Tuesday"], "expected_tools": ["retrieve"]}
+{"id": "save-note", "input": "Find the incident response time for critical incidents and save a note about it.", "expected_contains": ["15 minutes"], "expected_tools": ["retrieve", "save_note"]}

@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  DO_NOT_TRACK: "1"
+  UV_VERSION: "0.13.9"
+
+jobs:
+  commits:
+    name: Conventional commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: astral-sh/setup-uv@v6
+        with: { version: "${{ env.UV_VERSION }}", enable-cache: true }
+      - run: uv sync --locked --only-group dev --no-install-workspace
+      - run: uv run cz check --rev-range origin/${{ github.base_ref }}..HEAD
+
+  python:
+    name: Python (lint, types, boundaries, tests, migrations)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18
+        env: { POSTGRES_USER: agentic, POSTGRES_PASSWORD: agentic, POSTGRES_DB: agentic }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U agentic" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:8.12-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+asyncpg://agentic:agentic@127.0.0.1:5432/agentic
+      REDIS_URL: redis://127.0.0.1:6379/0
+      TEST_DATABASE_URL: postgresql+asyncpg://agentic:agentic@127.0.0.1:5432/agentic
+      TEST_REDIS_URL: redis://127.0.0.1:6379/1
+      ENVIRONMENT: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with: { version: "${{ env.UV_VERSION }}", enable-cache: true }
+      - uses: extractions/setup-just@v3
+      - run: uv sync --all-packages --locked
+      - name: Lint and format
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Import boundaries
+        run: uv run lint-imports
+      - name: Type check
+        run: uv run mypy
+      - name: Migration round trip (upgrade, check, downgrade, upgrade)
+        run: just migrate-check
+      - name: Unit and integration tests with coverage gate
+        run: just test-py
+      - name: Agent evals on FakeProvider
+        run: just eval
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-reports
+          path: |
+            coverage.xml
+            reports/
+
+  web:
+    name: Web (lint, types, tests, build, client drift)
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql+asyncpg://unused/unused
+      REDIS_URL: redis://unused
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - uses: astral-sh/setup-uv@v6
+        with: { version: "${{ env.UV_VERSION }}", enable-cache: true }
+      - uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --all-packages --locked
+      - name: OpenAPI client drift check
+        run: uv run python scripts/check_client_drift.py
+      # Turborepo only re-runs tasks for packages whose inputs changed.
+      - run: pnpm turbo run lint typecheck test build --cache-dir=.turbo
+      - run: pnpm prettier --check .
+
+  e2e:
+    name: End to end (Playwright against compose)
+    needs: [python, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - uses: astral-sh/setup-uv@v6
+        with: { version: "${{ env.UV_VERSION }}", enable-cache: true }
+      - uses: extractions/setup-just@v3
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --locked --only-group dev --no-install-workspace
+      - run: pnpm --filter @agentic/web exec playwright install --with-deps chromium
+      - run: cp .env.example .env
+      - run: just test-e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report/
+
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint infra/helm/agentic --strict
+      - run: helm template agentic infra/helm/agentic > /dev/null
+      - run: helm template agentic infra/helm/agentic --set openshift.enabled=true > /dev/null

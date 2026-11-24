@@ -1,0 +1,95 @@
+# Works on EKS, AKS, GKE, OpenShift and any conformant Kubernetes.
+# Postgres (with pgvector) and Redis are external: use the managed services of
+# your cloud, or operators, and pass their URLs through the secret below.
+
+image:
+  # Prefix for every image, e.g. "registry.internal/agentic/" for air gapped clusters.
+  registry: ""
+  api: agentic/api
+  worker: agentic/worker
+  web: agentic/web
+  tag: "" # defaults to the chart appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Non secret configuration, rendered into a ConfigMap as environment variables.
+# Every key of .env.example is accepted.
+config:
+  ENVIRONMENT: prod
+  LOG_FORMAT: json
+  PUBLIC_BASE_URL: https://agentic.example.com
+  AUTH_MODE: oidc
+  OIDC_ISSUER: https://idp.example.com
+  OIDC_CLIENT_ID: agentic
+  AUTH_DEFAULT_TENANT: default
+  RUN_DEFAULT_MODE: queued
+  TRUSTED_HOSTS: agentic.example.com
+  OTEL_ENABLED: "false"
+
+# Name of an existing Secret whose keys become environment variables. Create it
+# with your secrets manager (External Secrets, CSI driver, Sealed Secrets).
+# Required keys: DATABASE_URL, REDIS_URL, SECRET_KEY.
+# Optional: OIDC_CLIENT_SECRET, ANTHROPIC_API_KEY, OPENAI_API_KEY, ...
+existingSecret: agentic-secrets
+
+serviceAccount:
+  create: true
+  # e.g. eks.amazonaws.com/role-arn for Bedrock (IRSA), azure.workload.identity/client-id
+  annotations: {}
+
+openshift:
+  # true: do not pin user ids (the restricted SCC assigns them) and create a Route.
+  enabled: false
+
+api:
+  replicas: 2
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 1Gi }
+  autoscaling:
+    { enabled: true, minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 70 }
+
+worker:
+  replicas: 2
+  # Give running agent steps time to finish; interrupted runs resume anyway.
+  terminationGracePeriodSeconds: 120
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 1Gi }
+  autoscaling:
+    { enabled: true, minReplicas: 2, maxReplicas: 20, targetCPUUtilizationPercentage: 70 }
+
+web:
+  replicas: 2
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+migrations:
+  # Runs `python -m agentic_services.release` as a pre install / pre upgrade hook.
+  enabled: true
+  backoffLimit: 2
+
+ingress:
+  enabled: true
+  className: ""
+  host: agentic.example.com
+  annotations:
+    # Server Sent Events need buffering off and long timeouts on most controllers.
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  tls:
+    enabled: true
+    secretName: agentic-tls
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  # Default deny ingress; only the web pods may reach the API.
+  enabled: true
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

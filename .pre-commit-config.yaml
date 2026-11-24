@@ -1,0 +1,44 @@
+# Installed by `just setup`. Hooks call the pinned tools from the uv and pnpm
+# environments (repo: local) so they work offline and never drift from CI.
+default_install_hook_types: [pre-commit, commit-msg]
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+      - id: import-boundaries
+        name: python import boundaries
+        entry: uv run lint-imports
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: prettier
+        name: prettier
+        entry: pnpm prettier --write --ignore-unknown
+        language: system
+        types_or: [javascript, jsx, ts, tsx, json, yaml, css, markdown]
+        exclude: ^(infra/helm/.*/templates/|pnpm-lock\.yaml|.*/generated/)
+      - id: forbid-env-files
+        name: forbid committed .env files
+        entry: .env files must not be committed
+        language: fail
+        files: (^|/)\.env(\.(?!example$).*)?$
+      - id: uv-lock
+        name: uv lock is up to date
+        entry: uv lock --check
+        language: system
+        pass_filenames: false
+        files: (^|/)pyproject\.toml$|^uv\.lock$
+      - id: commitizen
+        name: conventional commit message
+        entry: uv run cz check --commit-msg-file
+        language: system
+        stages: [commit-msg]

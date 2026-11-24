@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.pdf binary
+*.docx binary
+*.woff2 binary
+uv.lock linguist-generated=true
+pnpm-lock.yaml linguist-generated=true
+packages/ts/api-client/src/generated/** linguist-generated=true

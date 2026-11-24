@@ -1,0 +1,17 @@
+node_modules
+dist
+.turbo
+.venv
+pnpm-lock.yaml
+uv.lock
+**/generated/**
+**/routeTree.gen.ts
+**/openapi.json
+**/*.snap
+infra/helm/**/templates/**
+CHANGELOG.md
+apps/web/playwright-report
+apps/web/test-results
+reports
+*.py
+*.toml

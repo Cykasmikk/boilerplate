@@ -1,0 +1,160 @@
+{{- $name := include "agentic.name" . -}}
+{{- if .Values.migrations.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-release-{{ .Release.Revision }}
+  labels: {{ include "agentic.labels" . | nindent 4 }}
+  annotations:
+    # Migrate and bootstrap before new pods start. Configuration is inlined below
+    # because the ConfigMap does not exist yet on first install.
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {{ include "agentic.selector" (dict "root" . "component" "release") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {{ include "agentic.podSecurity" (dict "root" . "uid" 10001) | nindent 8 }}
+      {{- include "agentic.scheduling" . | nindent 6 }}
+      containers:
+        - name: release
+          image: {{ include "agentic.image" (dict "root" . "name" .Values.image.api) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "agentic_services.release"]
+          env:
+            {{- range $key, $value := .Values.config }}
+            - { name: {{ $key }}, value: {{ $value | quote }} }
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecret }}
+          securityContext: {{ include "agentic.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+{{- end }}
+{{- range $component := list "api" "worker" }}
+{{- $settings := index $.Values $component }}
+{{- if $settings.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}-{{ $component }}
+  labels: {{ include "agentic.labels" $ | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}-{{ $component }}
+  minReplicas: {{ $settings.autoscaling.minReplicas }}
+  maxReplicas: {{ $settings.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $settings.autoscaling.targetCPUUtilizationPercentage }}
+---
+{{- end }}
+{{- end }}
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- range $component := list "api" "worker" "web" }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}-{{ $component }}
+  labels: {{ include "agentic.labels" $ | nindent 4 }}
+spec:
+  minAvailable: {{ $.Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels: {{ include "agentic.selector" (dict "root" $ "component" $component) | nindent 6 }}
+---
+{{- end }}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-api
+  labels: {{ include "agentic.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{ include "agentic.selector" (dict "root" . "component" "api") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{ include "agentic.selector" (dict "root" . "component" "web") | nindent 14 }}
+      ports:
+        - { port: 8000 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-worker
+  labels: {{ include "agentic.labels" . | nindent 4 }}
+spec:
+  # Workers accept no inbound traffic at all.
+  podSelector:
+    matchLabels: {{ include "agentic.selector" (dict "root" . "component" "worker") | nindent 6 }}
+  policyTypes: [Ingress]
+---
+{{- end }}
+{{- if and .Values.ingress.enabled (not .Values.openshift.enabled) }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  labels: {{ include "agentic.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations: {{ toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts: [{{ .Values.ingress.host | quote }}]
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          # Everything goes to the web pods, which proxy /api to the API service.
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}-web
+                port: { name: http }
+{{- end }}
+{{- if and .Values.ingress.enabled .Values.openshift.enabled }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $name }}
+  labels: {{ include "agentic.labels" . | nindent 4 }}
+  annotations:
+    haproxy.router.openshift.io/timeout: 3600s
+spec:
+  host: {{ .Values.ingress.host | quote }}
+  to:
+    kind: Service
+    name: {{ $name }}-web
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+{{- end }}
