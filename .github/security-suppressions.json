@@ -1,0 +1,11 @@
+{
+  "$comment": "Reviewed false positives for scripts/sarif_gate.py. Each entry matches one rule in one file, must give a reason, and expires so it is reviewed again. Never suppress a rule repo-wide.",
+  "suppressions": [
+    {
+      "rule": "py/weak-sensitive-data-hashing",
+      "path": "packages/py/core/src/agentic_core/security.py",
+      "reason": "keyed_hash is HMAC-SHA256 over 256-bit random API keys and session ids, not passwords (passwords use Argon2id). A slow KDF adds no security for high-entropy tokens and would slow every authenticated request.",
+      "expires": "2027-05-25"
+    }
+  ]
+}
