@@ -44,6 +44,17 @@ def is_api_key(credential: str) -> bool:
     return credential.startswith(f"{API_KEY_PREFIX}_")
 
 
+def _email_verified(claims: dict[str, Any]) -> bool:
+    """True only when the provider explicitly says the email is verified.
+
+    A missing claim means *not* verified: several providers (Entra ID among
+    them) omit it while letting users or tenant admins set ``email`` freely.
+    Some providers send the value as the string ``"true"``.
+    """
+    value = claims.get("email_verified")
+    return value is True or (isinstance(value, str) and value.lower() == "true")
+
+
 class AuthService:
     def __init__(self, ctx: AppContext) -> None:
         self._ctx = ctx
@@ -154,29 +165,55 @@ class AuthService:
         tenant_claim = self._settings.oidc_tenant_claim or "tenant"
         slug = str(claims.get(tenant_claim) or self._settings.auth_default_tenant)
         tenant = await self._tenant(slug)
-        email = str(claims.get("email") or claims.get("preferred_username") or "").lower()
+        # Only the ``email`` claim identifies a mailbox. ``preferred_username`` and
+        # friends are often user editable at the provider and are never trusted.
+        email = str(claims.get("email") or "").lower()
+        email_verified = _email_verified(claims)
         async with self._ctx.database.unit_of_work(tenant.id) as uow:
             user = await uow.users.get_by_subject(subject)
             if user is None and email:
-                # Link a pre created or dev seeded account, but only when the
-                # provider vouches for the address.
                 existing = await uow.users.get_by_email(email)
-                if existing is not None and claims.get("email_verified", True):
+                if existing is not None:
+                    # Link a pre created or dev seeded account only when the provider
+                    # explicitly vouches for the address and no other identity has
+                    # claimed the account yet. Anything else would let whoever controls
+                    # an unverified email claim take over that account.
+                    if not email_verified or existing.subject is not None:
+                        log.warning(
+                            "account_link_refused",
+                            email=email,
+                            email_verified=email_verified,
+                            already_linked=existing.subject is not None,
+                        )
+                        raise PermissionDeniedError(
+                            "this email address belongs to another account; "
+                            "ask an administrator for access"
+                        )
                     existing.subject = subject
                     user = existing
             if user is None:
-                user = await self._provision(uow, subject=subject, email=email, claims=claims)
+                user = await self._provision(
+                    uow, subject=subject, email=email, email_verified=email_verified, claims=claims
+                )
             await self._sync_roles(uow, user, claims)
             user.last_login_at = utcnow()
             return self._principal(tenant, user, method)
 
     async def _provision(
-        self, uow: UnitOfWork, *, subject: str, email: str, claims: dict[str, Any]
+        self,
+        uow: UnitOfWork,
+        *,
+        subject: str,
+        email: str,
+        email_verified: bool,
+        claims: dict[str, Any],
     ) -> User:
         if not email:
             raise AuthenticationError("the access token has no email claim")
         admins = {address.lower() for address in self._settings.auth_admin_emails}
-        role_name = "admin" if email in admins else self._settings.auth_default_role
+        # AUTH_ADMIN_EMAILS grants admin only to a provider verified address.
+        is_admin = email_verified and email in admins
+        role_name = "admin" if is_admin else self._settings.auth_default_role
         role = await uow.roles.get_by_name(role_name)
         user = User(
             email=email,

@@ -101,6 +101,9 @@ class DevIssuer:
             "aud": self.audience,
             "sub": subject,
             "email": email,
+            # The dev issuer only signs for accounts it already knows (password
+            # login or test fixtures), so it vouches for the address.
+            "email_verified": True,
             "name": name,
             "iat": now,
             "exp": now + ttl_seconds,

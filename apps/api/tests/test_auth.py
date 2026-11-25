@@ -434,6 +434,51 @@ async def test_oidc_provider_outage_is_a_503(
     assert (await client.get(f"{V1}/auth/oidc/login")).status_code == 503
 
 
+@respx.mock
+async def test_oidc_unverified_email_cannot_take_over_or_become_admin(
+    oidc: tuple[httpx.AsyncClient, DevIssuer, Settings],
+) -> None:
+    client, idp, _settings = oidc
+    _mock_idp(idp, {})
+
+    async def me(subject: str, **claims: Any) -> httpx.Response:
+        email = str(claims.pop("email", ""))
+        token = idp.issue(subject=subject, email=email, extra_claims=claims)
+        return await client.get(f"{V1}/auth/me", headers={"Authorization": f"Bearer {token}"})
+
+    # An address on AUTH_ADMIN_EMAILS without email_verified gets the default role.
+    unverified = await me("idp|squatter", email="boss@corp.example.com", email_verified=False)
+    assert unverified.status_code == 200
+    assert unverified.json()["roles"] == ["member"]
+
+    # The account now exists; another identity cannot link to it, verified or not.
+    for verified in (False, True, "true"):
+        refused = await me("idp|attacker", email="boss@corp.example.com", email_verified=verified)
+        assert refused.status_code == 403
+
+    # An empty email_verified claim (as when a provider omits it) counts as unverified.
+    victim = await me("idp|victim", email="victim@corp.example.com")  # verified by default
+    assert victim.status_code == 200
+    no_claim = await me("idp|attacker2", email="victim@corp.example.com", email_verified=None)
+    assert no_claim.status_code == 403
+
+    # preferred_username is never treated as an email address.
+    spoofed = await me("idp|spoof", preferred_username="victim@corp.example.com")
+    assert spoofed.status_code == 401
+
+
+@respx.mock
+async def test_oidc_verified_admin_email_is_promoted(
+    oidc: tuple[httpx.AsyncClient, DevIssuer, Settings],
+) -> None:
+    client, idp, _settings = oidc
+    _mock_idp(idp, {})
+    token = idp.issue(subject="idp|boss", email="Boss@corp.example.com")
+    me = await client.get(f"{V1}/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200
+    assert me.json()["roles"] == ["admin"]
+
+
 def test_safe_return_path() -> None:
     assert safe_return_path("/threads/1?x=1") == "/threads/1?x=1"
     for hostile in (
