@@ -28,6 +28,9 @@ jobs:
   secrets:
     name: Secret scanning (gitleaks)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # on PRs the action lists the PR's commits to scan
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 0 }
@@ -36,6 +39,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_VERSION: 8.24.3 # pin the scanner binary; the action defaults to "latest"
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }} # required only if the repo moves to an org
+          GITLEAKS_ENABLE_COMMENTS: false # findings go to the job summary; keeps the token read-only
 
   sast:
     name: SAST (CodeQL)
