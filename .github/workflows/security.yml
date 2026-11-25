@@ -59,6 +59,19 @@ jobs:
           languages: ${{ matrix.language }}
           queries: security-extended
       - uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          # Code scanning needs GitHub Advanced Security on private repos. Set the
+          # repo variable CODE_SCANNING_ENABLED=true once it is available.
+          upload: ${{ vars.CODE_SCANNING_ENABLED == 'true' && 'always' || 'never' }}
+          output: sarif
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: codeql-${{ matrix.language }}.sarif
+          path: sarif/
+          if-no-files-found: error
+      - name: Gate on high and critical findings
+        run: python3 scripts/sarif_gate.py sarif/
 
   containers:
     name: Container scan (Trivy) and SBOM (Syft)
@@ -93,15 +106,22 @@ jobs:
           format: sarif
           output: trivy-${{ matrix.name }}.sarif
           severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
+          ignore-unfixed: true # only block on CVEs that have a fix to apply
+          exit-code: "0" # the gate step below decides, after the report is saved
       - uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
-        if: always()
+        if: vars.CODE_SCANNING_ENABLED == 'true'
         with:
           sarif_file: trivy-${{ matrix.name }}.sarif
           category: trivy-${{ matrix.name }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-${{ matrix.name }}.sarif
+          path: trivy-${{ matrix.name }}.sarif
+          if-no-files-found: error
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: agentic/${{ matrix.name }}:scan
           format: cyclonedx-json
           artifact-name: sbom-${{ matrix.name }}.cdx.json
+      - name: Gate on high and critical vulnerabilities
+        run: python3 scripts/sarif_gate.py trivy-${{ matrix.name }}.sarif
