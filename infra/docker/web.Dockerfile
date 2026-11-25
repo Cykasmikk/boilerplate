@@ -17,8 +17,19 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     && pnpm --filter @agentic/web run build
 
 FROM ${IMAGE_REGISTRY}nginxinc/nginx-unprivileged:1.30.6-alpine-slim
+# Security patches published after the base image was built: Alpine package
+# updates, and nginx itself from nginx.org (the same vendor and signing key the
+# base image uses). Drop the nginx pin once a base tag >= NGINX_VERSION exists.
+# Air gapped builds: set NGINX_APK_REPO to a mirror of the nginx.org repository.
+ARG NGINX_VERSION=1.30.8-r1
+ARG NGINX_APK_REPO=""
+USER root
+RUN repo="${NGINX_APK_REPO:-https://nginx.org/packages/alpine/v$(cut -d. -f1,2 /etc/alpine-release)/main}" \
+    && apk upgrade --no-cache \
+    && apk add --no-cache --repository "$repo" "nginx=${NGINX_VERSION}"
 # The image runs as uid 101 and listens on 8080; it also works with an
 # arbitrary uid (OpenShift) because its writable paths are group writable.
+USER 101
 COPY infra/docker/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
 ENV API_UPSTREAM="http://api:8000"
