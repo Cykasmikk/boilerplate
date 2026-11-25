@@ -1,0 +1,7 @@
+# Reviewed gitleaks false positives, one fingerprint per line
+# (commit:file:rule:line). Add an entry only after confirming the match is
+# not a credential, with a comment saying why. Never allowlist whole paths.
+
+# Test idempotency key in a fixture, not a secret. The line now carries an
+# inline `gitleaks:allow`; this entry covers the commit that introduced it.
+5309ffa8628aff5c6bb2ce178dd634019d188ba5:apps/api/tests/test_runs.py:generic-api-key:182

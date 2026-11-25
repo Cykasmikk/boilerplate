@@ -179,7 +179,7 @@ async def test_rejected_approval_lets_the_run_finish_without_the_tool(
 async def test_idempotency_key_replays_the_same_run(admin: httpx.AsyncClient) -> None:
     thread = await new_thread(admin)
     url = f"{V1}/threads/{thread['id']}/runs"
-    headers = {"Idempotency-Key": "order-12345678"}
+    headers = {"Idempotency-Key": "order-12345678"}  # gitleaks:allow (test fixture, not a secret)
 
     first = await admin.post(url, json={"content": "hello"}, headers=headers)
     second = await admin.post(url, json={"content": "hello"}, headers=headers)

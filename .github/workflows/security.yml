@@ -15,11 +15,11 @@ jobs:
     name: Dependency audit (pip-audit, pnpm audit)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version-file: .nvmrc, cache: pnpm }
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with: { enable-cache: true }
       - run: uv sync --locked --only-group dev --no-install-workspace
       - run: pnpm install --frozen-lockfile
@@ -29,45 +29,51 @@ jobs:
     name: Secret scanning (gitleaks)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 0 }
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: 8.24.3 # pin the scanner binary; the action defaults to "latest"
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }} # required only if the repo moves to an org
 
   sast:
     name: SAST (CodeQL)
     runs-on: ubuntu-latest
     permissions:
-      security-events: write
+      security-events: write # upload results to code scanning
       contents: read
+      actions: read # CodeQL reads the workflow run to attribute results
     strategy:
+      fail-fast: false # one language failing must not hide the other's findings
       matrix:
         language: [python, javascript-typescript]
     steps:
-      - uses: actions/checkout@v4
-      - uses: github/codeql-action/init@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: github/codeql-action/init@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
         with:
           languages: ${{ matrix.language }}
           queries: security-extended
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
 
   containers:
     name: Container scan (Trivy) and SBOM (Syft)
     runs-on: ubuntu-latest
     permissions:
-      security-events: write
+      security-events: write # upload Trivy SARIF to code scanning
       contents: read
+      actions: read # upload-sarif reads the workflow run to attribute results
     strategy:
+      fail-fast: false # a finding in one image must not cancel scanning the others
       matrix:
         include:
           - { name: api, dockerfile: infra/docker/python.Dockerfile, target: api }
           - { name: worker, dockerfile: infra/docker/python.Dockerfile, target: worker }
           - { name: web, dockerfile: infra/docker/web.Dockerfile, target: "" }
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: ${{ matrix.dockerfile }}
@@ -76,20 +82,21 @@ jobs:
           tags: agentic/${{ matrix.name }}:scan
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
-      - uses: aquasecurity/trivy-action@0.33.1
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: agentic/${{ matrix.name }}:scan
+          version: v0.70.0 # pin the scanner binary too, not only the action
           format: sarif
           output: trivy-${{ matrix.name }}.sarif
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
         if: always()
         with:
           sarif_file: trivy-${{ matrix.name }}.sarif
           category: trivy-${{ matrix.name }}
-      - uses: anchore/sbom-action@v0
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: agentic/${{ matrix.name }}:scan
           format: cyclonedx-json
