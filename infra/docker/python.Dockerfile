@@ -35,6 +35,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # -------------------------------------------------------------- runtime stage
 FROM base AS runtime
+# Apply Debian security updates published after the base image was built.
+# The base image's pip is never used at runtime (uv installs everything in the
+# build stage) but ships its own vendored setuptools, urllib3 and msgpack, which
+# lag behind security fixes. Removing it shrinks the attack surface.
+RUN apt-get update \
+    && apt-get upgrade --yes --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall --yes --no-cache-dir pip
 # Non root, and group 0 with group permissions so the image also runs under
 # OpenShift's arbitrary user ids (restricted SCC).
 RUN useradd --uid 10001 --gid 0 --no-create-home --home-dir /app --shell /usr/sbin/nologin app
