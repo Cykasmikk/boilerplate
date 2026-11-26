@@ -1,6 +1,6 @@
 // Session and API helpers shared by every feature.
 import { getMe, setCsrfToken, type Me } from "@agentic/api-client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 
 export const meKey = ["me"] as const;
 
@@ -17,6 +17,18 @@ export function useMe() {
     staleTime: 60_000,
     retry: false,
   });
+}
+
+/**
+ * Forget the signed in user and every cached response after logout.
+ *
+ * `meKey` is set to null in place rather than cleared: `queryClient.clear()`
+ * would detach the mounted `useMe` observer from the cache, so the app shell
+ * kept showing the signed in UI until the next reload.
+ */
+export function clearSession(queryClient: QueryClient): void {
+  queryClient.setQueryData(meKey, null);
+  queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== meKey[0] });
 }
 
 export function can(me: Me | null | undefined, permission: string): boolean {
