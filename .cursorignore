@@ -1,0 +1,10 @@
+# Keep secrets out of AI assistant context (OWASP Secure Coding with AI, section 9).
+# .gitignore does not protect these: assistants read the filesystem directly.
+.env
+.env.local
+.env.*.local
+.env.prod*
+*.pem
+*.key
+credentials.json
+serviceAccountKey.json
