@@ -1,15 +1,37 @@
 // Presentational pieces of a conversation: messages, tool calls, approvals.
 import { Badge, Button, type BadgeTone } from "@agentic/ui";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 
 import type { Citation, LiveRun, LiveToolCall } from "./run-state";
 
+// Model output is untrusted. An image loads its URL with no click, so a prompt
+// injected answer could leak conversation data in the query string (OWASP
+// LLM10:2026, Secure Coding with AI section 12). Show images as plain links, and
+// open links without passing the page as referrer.
+const SAFE_COMPONENTS: Components = {
+  img: ({ src, alt }) =>
+    typeof src === "string" && src ? (
+      <a href={src} target="_blank" rel="noopener noreferrer nofollow">
+        {alt ? `Image: ${alt}` : "Image link"}
+      </a>
+    ) : null,
+  a: ({ href, children }) => (
+    <a href={href} target="_blank" rel="noopener noreferrer nofollow">
+      {children}
+    </a>
+  ),
+};
+
 export function MarkdownText({ children }: { children: string }) {
   return (
     <div className="prose-chat text-sm leading-relaxed">
-      <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={[rehypeHighlight]}
+        components={SAFE_COMPONENTS}
+      >
         {children}
       </Markdown>
     </div>
