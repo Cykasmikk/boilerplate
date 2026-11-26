@@ -7,11 +7,20 @@ timeouts, tracing and guardrails apply to them identically.
 
 MCP tools require approval by default (``requires_approval`` in the server
 config): their behaviour is defined outside this codebase.
+
+Tool definitions are untrusted too (OWASP LLM01:2026 mitigation 10, ASI04):
+
+* ``tools`` limits a server to the tools you reviewed.
+* ``tools_sha256`` pins the reviewed definitions. A server whose tools change
+  later is refused. The current fingerprint is logged on every connect.
+* A tool whose description contains instruction like text is never registered.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -20,6 +29,7 @@ from mcp import Client, StdioServerParameters
 from agentic_core.logging import get_logger
 from agentic_core.settings import McpServerConfig
 from agentic_runtime.errors import ToolError
+from agentic_runtime.guardrails import looks_like_injection
 from agentic_runtime.tools.base import Tool, ToolContext
 
 log = get_logger(__name__)
@@ -87,7 +97,7 @@ class McpToolLoader:
         try:
             async with Client(self._target(config)) as client:
                 listed = await client.list_tools()
-                ready.set_result([_to_tool(config, client, spec) for spec in listed.tools])
+                ready.set_result(_select_tools(config, client, list(listed.tools)))
                 await self._stop.wait()
         except Exception as exc:
             if not ready.done():
@@ -105,6 +115,42 @@ class McpToolLoader:
         self._tasks.clear()
 
 
+def _schema_of(spec: Any) -> dict[str, Any]:
+    return dict(getattr(spec, "input_schema", None) or getattr(spec, "inputSchema", None) or {})
+
+
+def tools_fingerprint(specs: Sequence[Any]) -> str:
+    """SHA-256 over the tool names, descriptions and input schemas, order independent."""
+    canonical = sorted(
+        (spec.name, spec.description or "", json.dumps(_schema_of(spec), sort_keys=True))
+        for spec in specs
+    )
+    return hashlib.sha256(json.dumps(canonical).encode()).hexdigest()
+
+
+def _select_tools(config: McpServerConfig, client: Client, specs: list[Any]) -> list[Tool]:
+    if config.tools is not None:
+        allowed = set(config.tools)
+        missing = sorted(allowed - {spec.name for spec in specs})
+        if missing:
+            log.warning("mcp_allowlisted_tools_missing", server=config.name, tools=missing)
+        specs = [spec for spec in specs if spec.name in allowed]
+    fingerprint = tools_fingerprint(specs)
+    log.info("mcp_tools_fingerprint", server=config.name, tools_sha256=fingerprint)
+    if config.tools_sha256 is not None and fingerprint != config.tools_sha256:
+        raise ToolError(
+            f"MCP server {config.name!r} changed its tool definitions since they were "
+            "pinned (tools_sha256); review them and update the pin"
+        )
+    selected: list[Tool] = []
+    for spec in specs:
+        if looks_like_injection(f"{spec.name}\n{spec.description or ''}"):
+            log.error("mcp_tool_refused", server=config.name, tool=spec.name, reason="injection")
+            continue
+        selected.append(_to_tool(config, client, spec))
+    return selected
+
+
 def _to_tool(config: McpServerConfig, client: Client, spec: Any) -> Tool:
     remote_name: str = spec.name
 
@@ -119,7 +165,7 @@ def _to_tool(config: McpServerConfig, client: Client, spec: Any) -> Tool:
             raise ToolError(text or "the MCP tool reported an error")
         return text or "ok"
 
-    schema = dict(getattr(spec, "input_schema", None) or getattr(spec, "inputSchema", None) or {})
+    schema = _schema_of(spec)
     schema.setdefault("type", "object")
     schema.setdefault("properties", {})
     return Tool(
