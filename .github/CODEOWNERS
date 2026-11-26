@@ -1,0 +1,37 @@
+# Files that steer AI coding agents, or that run automatically in build, install,
+# test or deploy, need an explicit review from an owner (OWASP Secure Coding with
+# AI, sections 6, 7 and 10). Replace the owner with your team, for example
+# @your-org/platform-security, and turn on "Require review from Code Owners" in
+# branch protection or a ruleset so this is enforced, not just suggested.
+
+# Agent rules and steering files
+/AGENTS.md                      @Cykasmikk
+/CLAUDE.md                      @Cykasmikk
+/.claude/                       @Cykasmikk
+/.cursorignore                  @Cykasmikk
+/.aiexclude                     @Cykasmikk
+**/.cursorrules                 @Cykasmikk
+/.github/copilot-instructions.md @Cykasmikk
+
+# CI/CD, build and supply chain
+/.github/                       @Cykasmikk
+/.pre-commit-config.yaml        @Cykasmikk
+/justfile                       @Cykasmikk
+/scripts/                       @Cykasmikk
+/infra/                         @Cykasmikk
+/pyproject.toml                 @Cykasmikk
+/**/pyproject.toml              @Cykasmikk
+/uv.lock                        @Cykasmikk
+/package.json                   @Cykasmikk
+/**/package.json                @Cykasmikk
+/pnpm-lock.yaml                 @Cykasmikk
+/pnpm-workspace.yaml            @Cykasmikk
+
+# Security critical code
+/packages/py/core/src/agentic_core/security.py      @Cykasmikk
+/packages/py/core/src/agentic_core/settings.py      @Cykasmikk
+/packages/py/services/src/agentic_services/auth/    @Cykasmikk
+/packages/py/runtime/src/agentic_runtime/guardrails.py @Cykasmikk
+/packages/py/runtime/src/agentic_runtime/mcp.py     @Cykasmikk
+/apps/api/src/agentic_api/deps.py                   @Cykasmikk
+/apps/api/src/agentic_api/middleware.py             @Cykasmikk
