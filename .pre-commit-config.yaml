@@ -26,6 +26,11 @@ repos:
         language: system
         types_or: [javascript, jsx, ts, tsx, json, yaml, css, markdown]
         exclude: ^(infra/helm/.*/templates/|pnpm-lock\.yaml|.*/generated/)
+      - id: invisible-unicode
+        name: no invisible or bidi unicode
+        entry: uv run python scripts/check_unicode.py
+        language: system
+        types: [text]
       - id: forbid-env-files
         name: forbid committed .env files
         entry: .env files must not be committed

@@ -209,14 +209,23 @@ async def test_production_disables_docs_and_requires_safe_settings(ctx: AppConte
             environment="prod",
             public_base_url="https://app.example.com",
         )
-    production = make_settings(
-        "postgresql+asyncpg://x/y",
-        environment="prod",
-        public_base_url="https://app.example.com",
-        auth_mode="oidc",
-        oidc_issuer="https://idp.example.com",
-        oidc_client_id="web",
-    )
+    safe = {
+        "environment": "prod",
+        "public_base_url": "https://app.example.com",
+        "auth_mode": "oidc",
+        "oidc_issuer": "https://idp.example.com",
+        "oidc_client_id": "web",
+    }
+    # A real model without a price makes every run cost $0, so RUN_MAX_COST_USD
+    # would never stop it (OWASP LLM06:2026 hard spending caps).
+    with pytest.raises(ValidationError, match=r"LLM_PRICING needs an entry.*openai:gpt-x"):
+        make_settings(
+            "postgresql+asyncpg://x/y",
+            llm_model_default="openai:gpt-x",
+            openai_api_key="k",
+            **safe,
+        )
+    production = make_settings("postgresql+asyncpg://x/y", **safe)
     app = create_app(production, context=ctx)
     app.state.ctx = ctx
     async with client_for(app) as client:
@@ -224,6 +233,24 @@ async def test_production_disables_docs_and_requires_safe_settings(ctx: AppConte
         assert (await client.get("/api/openapi.json")).status_code == 404
         health = await client.get("/healthz")
         assert "max-age=63072000" in health.headers["strict-transport-security"]
+
+
+def test_prices_match_dated_snapshot_ids() -> None:
+    from agentic_testing.fixtures import make_settings
+
+    settings = make_settings(
+        "postgresql+asyncpg://x/y",
+        llm_pricing={
+            "gpt-5.4": {"input": 2.0, "output": 8.0},
+            "gpt-5.4-mini": {"input": 0.5, "output": 2.0},
+        },
+    )
+    # Providers bill under dated ids; before, these priced at $0 and the cost cap never fired.
+    assert settings.price_for("gpt-5.4-mini-2026-03-17").input == 0.5
+    assert settings.price_for("gpt-5.4-2026-03-05").input == 2.0
+    assert settings.price_for("gpt-5.4-mini").input == 0.5
+    assert settings.price_for("gpt-5.40").input == 0.0  # no accidental prefix match
+    assert settings.price_for("other").input == 0.0
 
 
 def test_openapi_matches_the_committed_contract(app: Any) -> None:

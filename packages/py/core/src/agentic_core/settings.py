@@ -66,6 +66,12 @@ class McpServerConfig(BaseModel):
     url: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
     requires_approval: bool = True
+    #: Only these remote tools are registered. None registers every tool listed.
+    tools: list[str] | None = None
+    #: Expected fingerprint of the registered tool definitions (names, descriptions,
+    #: schemas). The server is refused when it differs, so a server cannot change
+    #: what its tools say or do after review ("rug pull"). Logged on every connect.
+    tools_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
     def _check_transport(self) -> Self:
@@ -219,6 +225,11 @@ class Settings(BaseSettings):
                 problems.append("AUTH_MODE must be 'oidc' (the dev issuer is disabled)")
             if not self.public_base_url.startswith("https://"):
                 problems.append("PUBLIC_BASE_URL must be https")
+            if unpriced := self.unpriced_models():
+                problems.append(
+                    "LLM_PRICING needs an entry for every configured model, or "
+                    f"RUN_MAX_COST_USD is not enforced: {', '.join(unpriced)}"
+                )
             if problems:
                 raise ValueError(
                     f"unsafe configuration for ENVIRONMENT={self.environment}: "
@@ -248,7 +259,27 @@ class Settings(BaseSettings):
         return [ModelRef.parse(FAKE_CHAT_REF)]
 
     def price_for(self, model: str) -> ModelPrice:
-        return self.llm_pricing.get(model) or FAKE_PRICING.get(model) or ModelPrice()
+        """Price of ``model``. Providers often answer with a dated snapshot id
+        (``gpt-5.4-mini-2026-03-17`` for ``gpt-5.4-mini``), so a configured id
+        also prices its ``<id>-<suffix>`` snapshots; the longest match wins."""
+        price = self.llm_pricing.get(model) or FAKE_PRICING.get(model)
+        if price is not None:
+            return price
+        prefixes = [key for key in self.llm_pricing if model.startswith(f"{key}-")]
+        return self.llm_pricing[max(prefixes, key=len)] if prefixes else ModelPrice()
+
+    def unpriced_models(self) -> list[str]:
+        """Configured real models with no ``LLM_PRICING`` entry: their runs cost $0,
+        so ``RUN_MAX_COST_USD`` can never stop them."""
+        refs = {
+            (ref.provider, ref.model)
+            for logical in ("default", "fast", "reasoning")
+            for ref in self.model_chain(logical)
+            if ref.provider != "fake"
+        }
+        return sorted(
+            f"{provider}:{model}" for provider, model in refs if model not in self.llm_pricing
+        )
 
     def otlp_headers(self) -> dict[str, str]:
         pairs = (item.partition("=") for item in self.otel_exporter_otlp_headers.split(",") if item)

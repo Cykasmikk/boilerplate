@@ -18,6 +18,7 @@ from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
 from agentic_core.errors import UnprocessableError, UnsupportedMediaTypeError
+from agentic_core.text import strip_invisible
 
 DocumentKind = Literal["pdf", "docx", "markdown", "html", "text"]
 
@@ -86,7 +87,10 @@ def parse_document(kind: DocumentKind, data: bytes) -> ParsedDocument:
         "text": _parse_text,
     }
     parsed = parsers[kind](data)
-    text = "\n".join(line.rstrip() for line in parsed.text.replace("\x00", "").splitlines()).strip()
+    # Normalise before chunking and embedding: invisible characters can hide
+    # instructions from a reviewer while still reaching the model (LLM09:2026).
+    visible = strip_invisible(parsed.text.replace("\x00", ""))[0]
+    text = "\n".join(line.rstrip() for line in visible.splitlines()).strip()
     if not text:
         raise UnprocessableError("no text could be extracted from the document")
     return ParsedDocument(kind=kind, text=text, title=parsed.title, metadata=parsed.metadata)
