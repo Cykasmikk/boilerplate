@@ -38,8 +38,9 @@ from agentic_runtime.llm.registry import ModelRegistry
 from agentic_runtime.retrieval import InMemoryRetriever
 
 JUDGE_RUBRIC = (
-    "The answer must be supported by the reference, be directly responsive to the question "
-    "and must not invent facts. Deduct for missing citations."
+    "The answer must be supported by the reference answer or the retrieved sources, be "
+    "directly responsive to the question and must not invent facts. Deduct for missing "
+    "citations."
 )
 
 

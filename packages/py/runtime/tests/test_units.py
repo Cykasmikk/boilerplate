@@ -458,6 +458,24 @@ async def test_llm_judge_parses_a_verdict_and_survives_failures() -> None:
     assert failed.detail.startswith("judge failed")
 
 
+async def test_llm_judge_sees_the_retrieved_sources() -> None:
+    # Regression: with no reference answer the judge saw only "(none)" and
+    # marked every grounded answer as invented.
+    case = EvalCase(id="c", input="How many days of annual leave?")
+    result = EvalResult(
+        case_id="c",
+        status=RunStatus.COMPLETED,
+        answer="25 days [1]",
+        sources=['{"results": [{"content": "Employees get 25 days of annual leave."}]}'],
+    )
+    provider = FakeProvider([say('{"score": 1, "reason": "grounded"}')])
+    verdict = await LLMJudge(route_of(provider), "Be strict.").score(case, result)
+    assert verdict.passed
+    prompt = provider.requests[0].messages[-1].content
+    assert "Employees get 25 days of annual leave." in prompt
+    assert "grade against the sources" in prompt
+
+
 async def test_run_eval_end_to_end_with_the_fake_model(tmp_path: Path) -> None:
     agent = make_agent(tools=("retrieve",), output_model=Answer, output_text_field="answer")
     dataset = tmp_path / "cases.jsonl"
@@ -484,6 +502,8 @@ async def test_run_eval_end_to_end_with_the_fake_model(tmp_path: Path) -> None:
     )
     assert report.pass_rate == 1.0
     assert report.means() == {"contains": 1.0, "tools_used": 1.0, "schema_valid": 1.0}
+    # The retrieved passages are kept for the judge.
+    assert "25 days" in report.cases[0].result.sources[0]
     json_path, markdown_path = write_report(report, tmp_path / "out")
     assert json.loads(json_path.read_text())["pass_rate"] == 1.0
     assert "| leave | PASS | completed |" in markdown_path.read_text()
