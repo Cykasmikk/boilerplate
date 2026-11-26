@@ -47,6 +47,8 @@ class EvalResult(BaseModel):
     answer: str = ""
     output: dict[str, Any] | None = None
     tools_called: list[str] = Field(default_factory=list)
+    #: Successful tool results the agent saw, so a judge can check grounding.
+    sources: list[str] = Field(default_factory=list)
     usage: UsageTotals = Field(default_factory=UsageTotals)
     latency_ms: int = 0
     error: str | None = None
@@ -135,6 +137,9 @@ class _Verdict(BaseModel):
     reason: str = ""
 
 
+_JUDGE_SOURCE_CHARS = 4000
+
+
 class LLMJudge:
     """Ask a model to grade the answer against a rubric. Returns a 0..1 score."""
 
@@ -146,9 +151,15 @@ class LLMJudge:
         self._threshold = threshold
 
     async def score(self, case: EvalCase, result: EvalResult) -> Score:
+        sources = "\n\n".join(
+            f"[{index}] {source[:_JUDGE_SOURCE_CHARS]}"
+            for index, source in enumerate(result.sources, start=1)
+        )
         prompt = (
             f"Rubric:\n{self._rubric}\n\nQuestion:\n{case.input}\n\n"
-            f"Reference answer:\n{case.expected or '(none)'}\n\nAnswer to grade:\n{result.answer}"
+            f"Reference answer:\n{case.expected or '(none given; grade against the sources)'}\n\n"
+            f"Sources the agent retrieved:\n{sources or '(none)'}\n\n"
+            f"Answer to grade:\n{result.answer}"
         )
         try:
             response = await self._judge.complete(
@@ -304,6 +315,7 @@ async def run_agent_case(
         answer=answer,
         output=snapshot.output,
         tools_called=[result.name for result in record.tool_results],
+        sources=[result.content for result in record.tool_results if not result.is_error],
         usage=snapshot.usage,
         latency_ms=int((time.perf_counter() - started) * 1000),
         error=record.error_message,
