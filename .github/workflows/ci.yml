@@ -62,6 +62,8 @@ jobs:
           uv run ruff format --check .
       - name: Import boundaries
         run: uv run lint-imports
+      - name: No invisible or bidi Unicode (Trojan Source, hidden prompts)
+        run: uv run python scripts/check_unicode.py
       - name: Type check
         run: uv run mypy
       - name: Migration round trip (upgrade, check, downgrade, upgrade)
