@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, Outlet } from "@tanstack/react-router";
 import { Component, useState, type ErrorInfo, type ReactNode } from "react";
 
-import { applyTheme, can, initialTheme, meKey, useMe } from "../lib/session";
+import { applyTheme, can, clearSession, initialTheme, useMe } from "../lib/session";
 
 const NAV = [
   { to: "/", label: "Chat", permission: "threads:read" },
@@ -59,8 +59,7 @@ export function AppShell() {
 
   async function signOut() {
     await logout();
-    queryClient.clear();
-    queryClient.setQueryData(meKey, null);
+    clearSession(queryClient);
   }
 
   return (
